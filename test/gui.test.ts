@@ -15,6 +15,8 @@ import {
   readObservedPreferences,
 } from "../src/core/preferences.js";
 import { acquireWriterLock, readWriterLock } from "../src/distill/operations.js";
+import { LiveBatches } from "../src/gui/live-batches.js";
+import { markQuickDemo, saveQuickDemoCards } from "../src/gui/quick-demo-home.js";
 import type { GuiSnapshot } from "../src/gui/server.js";
 import { guiHarness, type Harness, request } from "./gui-harness.js";
 
@@ -55,6 +57,45 @@ function start(): Harness {
 }
 
 describe("local GUI server", () => {
+  it("publishes quick demo tabs independently and reopens the final status without creating library entries", async () => {
+    const live = new LiveBatches();
+    const gui = guiHarness(home, undefined, live);
+    const revision = async (server = gui) =>
+      JSON.parse((await request(server, "/api/library/revision")).text);
+    expect((await revision()).quickDemo).toBeUndefined();
+    markQuickDemo(home);
+    live.update({ kind: "status", message: "Reading sessions." });
+    const initial = await revision();
+    expect(initial.quickDemo.message).toBe("Reading sessions.");
+    const card = {
+      title: "Retry a file",
+      body: "Run it twice.",
+      source: "Invoice import",
+      quote: "Do a second pass.",
+    };
+    saveQuickDemoCards(home, "prompts", [card]);
+    const first = await revision();
+    expect(first.revision).not.toBe(initial.revision);
+    saveQuickDemoCards(home, "subagents", [{ ...card, title: "Retry reviewer" }]);
+    expect((await revision()).revision).not.toBe(first.revision);
+    const snapshot = JSON.parse((await request(gui, "/api/library")).text);
+    expect(snapshot).toMatchObject({
+      entries: [],
+      preferences: [],
+      quickDemoCards: {
+        prompts: [card],
+        subagents: [{ ...card, title: "Retry reviewer" }],
+      },
+    });
+    expect(snapshot.quickDemoCards.preferences).toBeUndefined();
+    const message = "Quick demo complete. Preferences shows the fictional example.";
+    markQuickDemo(home, message);
+    live.update({ kind: "status", message });
+    live.update({ kind: "finished" });
+    expect((await revision()).quickDemo.message).toBe(message);
+    expect((await revision(start())).quickDemo.message).toBe(message);
+  });
+
   it("changes the revision when a prompt is published or edited or preferences arrive", async () => {
     const server = start();
     const revision = async () =>

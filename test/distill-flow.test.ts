@@ -1319,6 +1319,23 @@ describe("the run", () => {
       expect(bare, key).not.toHaveProperty(key);
   });
 
+  it("a chained role suggestion never repeats a rejected batch in the same reflection", async () => {
+    const home = tmpHome(sessions(1));
+    const claude = fakeCli("claude", ALIASES, (opts) =>
+      stageOf(opts) === "generalize"
+        ? { lessons: [], set_aside: [] }
+        : answer(opts, { preferences: true }),
+    );
+    const result = await run(
+      { home, yes: true, prompts: false, subagents: true, quality: "fast" },
+      { runners: [claude] },
+    );
+    expect(result.code).toBe(1);
+    expect(modelCalls(claude, "generalize")).toBe(2);
+    expect(result.text).toContain('input "p1" appears 0 times');
+    expect(result.text).toContain("Saved the problems and the results so far");
+  });
+
   it.each([
     { name: "a declined plan", args: {}, input: "q\n", code: 2 },
     { name: "--dry-run", args: { "dry-run": true }, input: undefined, code: 0 },

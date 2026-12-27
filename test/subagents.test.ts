@@ -599,6 +599,21 @@ describe("project name violations", () => {
     ).toEqual([]);
   });
 
+  it("accepts common folder words in prose and still catches explicit repo references and paths", () => {
+    const folders = ["build", "design", "review"];
+    expect(projectNameViolations("Review the design and run a build.", folders)).toEqual([]);
+    expect(
+      projectNameViolations("Review project requirements and build project assets.", folders),
+    ).toEqual([]);
+    expect(projectNameViolations("Copy the Build repo into /home/me/build.", folders)).toEqual([
+      "build",
+      "/home/me/build",
+    ]);
+    expect(projectNameViolations("Read the project named `design` first.", folders)).toEqual([
+      "design",
+    ]);
+  });
+
   it("finds none in the sample's role, shared and generalized lesson text", () => {
     const artifact = sample();
     const generalized = artifact.lessons.filter((l) => l.disposition === "generalized");

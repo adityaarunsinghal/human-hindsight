@@ -1,4 +1,4 @@
-Human Hindsight 2.1.3
+Human Hindsight 2.2.0
 Understand how you work. Codify your taste.
 
 Global options
@@ -55,9 +55,11 @@ Usage
 
 Options
 
-  --dry-run  Print the setup summary and the next command; nothing runs
-  --yes      Print the setup summary and the next command without asking
-             anything
+  --quick-demo  Open a live preview and send excerpts from up to 25 recent
+                sessions to your coding CLI without asking
+  --dry-run     Print the setup summary and the next command; nothing runs
+  --yes         Print the setup summary and the next command without asking
+                anything
 
 npx human-hindsight scan
 Find projects and sessions on this machine.

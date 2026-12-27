@@ -171,7 +171,7 @@ function readme(artifact: SuggestionArtifact): string {
     "",
     ...generation,
     "",
-    `- ${counted(coverage.source_candidates, "input")}: ${coverage.mapped} became lessons, ${coverage.set_aside} were set aside`,
+    `- ${counted(coverage.source_candidates, "input")}: ${coverage.mapped} became lessons, ${coverage.set_aside} were set aside${coverage.not_summarized ? `, ${coverage.not_summarized} still need a summary` : ""}`,
     `- ${counted(artifact.lessons.length, "lesson")}: ${coverage.disposition_counts.generalized} generalized, ${coverage.disposition_counts.contextual} contextual, ${coverage.disposition_counts.historical} historical`,
     `- ${counted(artifact.roles.length, "role")}, ${counted(coverage.shared_count, "shared lesson")}, ${counted(coverage.playbook_count, "playbook")}`,
     "",
@@ -434,6 +434,7 @@ export function renderSubagentTree(
       {
         lessons: artifact.lessons,
         set_aside: artifact.set_aside,
+        ...(artifact.not_summarized && { not_summarized: artifact.not_summarized }),
         shared: artifact.shared,
         playbooks: artifact.playbooks,
       },

@@ -2,6 +2,7 @@ import type { DatabaseSync } from "node:sqlite";
 import { SourceReadError } from "../read.js";
 import type { SessionInfo, SessionSource } from "../types.js";
 import { extractOpenCodeMessages, extractOpenCodeTimeline } from "./extract.js";
+import { readOpenCodePreview } from "./preview.js";
 import {
   discoverOpenCode,
   isOpenCodeAutomation,
@@ -32,6 +33,10 @@ export function opencodeSource(
   return {
     name: "opencode",
     discover: (o) => discoverOpenCode(dir, file, o?.countEntries ?? true, opts.busyTimeoutMs),
+    preview(session) {
+      assertSession(session);
+      return readOpenCodePreview(dir, session);
+    },
     read(info) {
       assertSession(info);
       const session = info;

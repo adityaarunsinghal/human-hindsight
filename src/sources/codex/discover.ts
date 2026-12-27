@@ -165,6 +165,44 @@ export function discoverCodexProjects(
     sessions.push(session);
     byCwd.set("(unknown)", sessions);
   }
+  return groupCodexProjects(byCwd);
+}
+
+/** Order by activity before opening rollout headers. Automated threads never consume the limit. */
+export function discoverRecentCodexProjects(codexDir: string, limit: number): ProjectInfo[] {
+  const candidates = [];
+  const activeIds = new Set<string>();
+  for (const store of ["sessions", "archived_sessions"]) {
+    for (const file of rolloutFiles(path.join(codexDir, store))) {
+      const filenameId = filenameIdOf(path.basename(file));
+      if (store === "archived_sessions" && filenameId && activeIds.has(filenameId)) continue;
+      try {
+        candidates.push({ file, recent: fs.statSync(file).mtimeMs });
+        if (store === "sessions" && filenameId) activeIds.add(filenameId);
+      } catch {
+        // The rollout moved between listing and stat.
+      }
+    }
+  }
+  candidates.sort((a, b) => b.recent - a.recent || a.file.localeCompare(b.file));
+  const byCwd = new Map<string, CodexSession[]>();
+  const selected = new Set<string>();
+  for (const { file } of candidates) {
+    const session = inspect(file, false);
+    if (!session || session.unreadable || isCodexAutomation(session.meta)) continue;
+    const key = session.id ?? file;
+    if (selected.has(key)) continue;
+    selected.add(key);
+    const cwd = typeof session.meta.cwd === "string" ? session.meta.cwd : "(unknown)";
+    const group = byCwd.get(cwd) ?? [];
+    group.push(session);
+    byCwd.set(cwd, group);
+    if (selected.size >= limit) break;
+  }
+  return groupCodexProjects(byCwd);
+}
+
+function groupCodexProjects(byCwd: Map<string, CodexSession[]>): ProjectInfo[] {
   // Codex moves a rollout to archived_sessions when it is archived; its id is
   // what an earlier export recorded, so the export keeps its name (stableId).
   for (const sessions of byCwd.values()) {

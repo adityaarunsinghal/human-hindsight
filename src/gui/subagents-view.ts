@@ -150,10 +150,15 @@ export function countLabel(count: number, word: string): string {
 
 /** The coverage ledger as table rows, in reading order. */
 export function coverageRows(coverage: Coverage): [string, number][] {
-  return [
+  const rows: [string, number][] = [
     ["Preferences considered", coverage.source_candidates],
     ["Source preferences used", coverage.mapped],
     ["Preferences left out", coverage.set_aside],
+  ];
+  if (coverage.not_summarized)
+    rows.push(["Preferences awaiting a summary", coverage.not_summarized]);
+  return [
+    ...rows,
     ["General preferences", coverage.disposition_counts.generalized],
     ["Project-specific preferences", coverage.disposition_counts.contextual],
     ["One-time notes", coverage.disposition_counts.historical],

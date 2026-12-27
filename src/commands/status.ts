@@ -70,7 +70,7 @@ function renderStaleDigests(keys: string[], flow: object): string[] {
 /** What `readSuggestion` found, reduced to what the status line says. */
 export type SuggestionState =
   | { state: "absent" }
-  | { state: "saved"; roles: number; generatedAt: string; stale: boolean }
+  | { state: "saved"; roles: number; generatedAt: string; stale: boolean; pending?: number }
   | { state: "damaged"; reason: string };
 
 /**
@@ -83,6 +83,10 @@ export function suggestionStatusText(saved: SuggestionState, flow: object = {}):
   if (saved.state === "damaged") return `${label} ${yellow(`unreadable (${saved.reason})`)}`;
   const roles = `${bold(String(saved.roles))} ${saved.roles === 1 ? "role" : "roles"}`;
   const day = saved.generatedAt.slice(0, 10);
+  if (saved.pending) {
+    const state = saved.stale ? "partial and out of date" : "partial";
+    return `${label} ${roles}, ${yellow(state)}, ${counted(saved.pending, "preference")} awaiting a summary; run ${nextCommandText("suggest-subagents", flow)} to update them`;
+  }
   return saved.stale
     ? `${label} ${roles}, ${yellow(`out of date since ${day}; run ${nextCommandText("suggest-subagents", flow)} to refresh them`)}`
     : `${label} ${roles}, ready, generated ${day}`;
@@ -102,6 +106,7 @@ export function suggestionStatusLine(home: string): string {
           roles: found.artifact.roles.length,
           generatedAt: found.artifact.generated_at,
           stale: found.stale,
+          pending: found.artifact.coverage.not_summarized,
         }
       : { state: "absent" };
   } catch (error) {

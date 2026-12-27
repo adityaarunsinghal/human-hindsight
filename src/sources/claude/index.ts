@@ -7,7 +7,7 @@
  */
 
 import type { ProjectInfo, SessionSource } from "../types.js";
-import { discoverProjects } from "./discover.js";
+import { discoverProjects, discoverRecentClaudeProjects } from "./discover.js";
 import { extractMessages, extractTimeline } from "./extract.js";
 
 /** Construct the Claude Code source bound to a config directory. */
@@ -17,6 +17,7 @@ export function claudeSource(claudeDir: string): SessionSource {
     discover(opts?: { countEntries?: boolean; readProjectPaths?: boolean }): ProjectInfo[] {
       return discoverProjects(claudeDir, opts);
     },
+    discoverRecent: (limit) => discoverRecentClaudeProjects(claudeDir, limit),
     extract: extractMessages,
     timeline: extractTimeline,
   };

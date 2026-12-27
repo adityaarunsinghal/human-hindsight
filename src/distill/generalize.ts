@@ -15,12 +15,17 @@ import {
 } from "../core/generalized.js";
 import { isPlanLabel } from "../core/model-plan.js";
 import { generalizeProblems } from "../core/subagent-checks.js";
-import type { Lesson, SetAside, SuggestionInput } from "../core/subagents.js";
+import {
+  type Lesson,
+  projectNameViolations,
+  type SetAside,
+  type SuggestionInput,
+} from "../core/subagents.js";
 import { mapConcurrent, runChecked } from "../core/subagents-call.js";
 import { wholeNumber, wholeOption } from "../core/value-rule.js";
 import { DEFAULT_TIMEOUT_MS } from "../runners/shared.js";
 import type { ResolvedCall, RunnerName } from "../runners/types.js";
-import { counted } from "../ui/style.js";
+import { counted, terminalExcerpt } from "../ui/style.js";
 import { aliasesFor, realGeneralize, withAliases } from "./aliases.js";
 import {
   clearGeneralizeCheckpoints,
@@ -89,14 +94,32 @@ export function trimTitle(title: string, max = 80): string {
   return (atWord >= Math.floor(max / 2) ? cut.slice(0, atWord) : cut).replace(/[\s,;:.-]+$/, "");
 }
 
-export function repairGeneralize(output: GeneralizeOutput): {
+/** Keep the first source placement, preferring lessons over set-asides. Never invent a lesson. */
+export function repairGeneralize(
+  output: GeneralizeOutput,
+  window: readonly SuggestionInput[] = [],
+  projects: string[] = [],
+): {
   value: GeneralizeOutput;
   notes: string[];
 } {
   const notes: string[] = [];
   const lessons: GeneralizeOutput["lessons"] = [];
+  const seen = new Set<string>();
+  const repeated = new Set<string>();
+  function firstPlacements(ids: string[]): string[] {
+    return ids.filter((id) => {
+      if (seen.has(id)) {
+        repeated.add(id);
+        return false;
+      }
+      seen.add(id);
+      return true;
+    });
+  }
   for (const [index, lesson] of output.lessons.entries()) {
-    if (!Array.isArray(lesson.source_ids) || !lesson.source_ids.length) {
+    const source_ids = firstPlacements(lesson.source_ids);
+    if (!source_ids.length) {
       notes.push(
         `lesson ${index + 1} ${JSON.stringify(trimTitle(lesson.title, 50))}: dropped, no source ids`,
       );
@@ -108,10 +131,39 @@ export function repairGeneralize(output: GeneralizeOutput): {
         `lesson ${index + 1}: title trimmed from ${lesson.title.length} to ${title.length} characters`,
       );
     }
-    lessons.push(title === lesson.title ? lesson : { ...lesson, title });
+    let disposition = lesson.disposition;
+    if (disposition === "generalized") {
+      const fields = [lesson.title, lesson.instruction, lesson.applies_when, lesson.exceptions];
+      const names = [...new Set(fields.flatMap((field) => projectNameViolations(field, projects)))];
+      if (names.length) {
+        disposition = "contextual";
+        notes.push(
+          `lesson ${index + 1} marked contextual for naming ${names.map((name) => JSON.stringify(name)).join(", ")}`,
+        );
+      }
+    }
+    lessons.push({ ...lesson, title, source_ids, disposition });
   }
-  return { value: { ...output, lessons }, notes };
+  const set_aside = output.set_aside.flatMap((item) => {
+    const source_ids = firstPlacements(item.source_ids);
+    return source_ids.length ? [{ ...item, source_ids }] : [];
+  });
+  if (repeated.size)
+    notes.push(`kept the first placement of repeated IDs ${[...repeated].join(", ")}`);
+  // An empty or wholly ungrounded answer still needs correction. Keep unknown
+  // IDs visible to G1, which rejects them instead of guessing their sources.
+  if (window.some((input) => seen.has(input.id))) {
+    const missing = window.filter((input) => !seen.has(input.id)).map((input) => input.id);
+    if (missing.length) {
+      set_aside.push({ source_ids: missing, reason: OMITTED_PREFERENCE_REASON });
+      notes.push(`set aside omitted IDs ${missing.join(", ")}`);
+    }
+  }
+  return { value: { lessons, set_aside }, notes };
 }
+
+export const OMITTED_PREFERENCE_REASON =
+  "The summary did not assign these source preferences to a lesson.";
 
 /**
  * The identity of one window: prompt template and version, every input as the
@@ -293,6 +345,7 @@ function concreteModel(resolved: readonly ResolvedCall[], requested: string | un
 
 interface WindowFailure {
   window?: number;
+  invalidAnswer?: boolean;
   error: string;
   problems: string[];
   raw: unknown;
@@ -307,6 +360,13 @@ export interface GeneralizeResult {
   completedWindows: number;
   artifact?: GeneralizedArtifact;
   failure?: WindowFailure;
+  failures: WindowFailure[];
+}
+
+/** Pass the result between the two approved stages of the same reflection. */
+export interface ReflectedSummaries {
+  plan: GeneralizePlan;
+  result: GeneralizeResult;
 }
 
 interface GeneralizeStageOptions {
@@ -335,7 +395,7 @@ type WindowOutcome =
 
 const errorMessage = (error: unknown) => (error instanceof Error ? error.message : String(error));
 
-/** Stop scheduling new calls after a failure. Join in-flight calls and checkpoint their results. */
+/** A rejected answer is local to its batch. A runner or storage failure stops new calls. */
 async function processWindows(opts: GeneralizeStageOptions): Promise<WindowOutcome[]> {
   const { plan, progress } = opts;
   const output = opts.output ?? process.stdout;
@@ -349,8 +409,10 @@ async function processWindows(opts: GeneralizeStageOptions): Promise<WindowOutco
     const key = plan.keys[index];
     if (!key) throw new Error(`Missing identity for preference batch ${index + 1}.`);
     const label = `batch ${index + 1} of ${plan.windows.length}`;
-    const counts = (value: GeneralizeOutput) =>
-      `${counted(value.lessons.length, "preference")}${value.set_aside.length ? `, ${value.set_aside.length} left out (no reusable instruction)` : ""}`;
+    const counts = (value: GeneralizeOutput) => {
+      const aside = value.set_aside.reduce((sum, item) => sum + item.source_ids.length, 0);
+      return `${counted(value.lessons.length, "preference")}${aside ? `, ${aside} set aside` : ""}`;
+    };
     const cached = plan.saved[key];
     if (cached) {
       const why =
@@ -386,16 +448,23 @@ async function processWindows(opts: GeneralizeStageOptions): Promise<WindowOutco
         model: plan.model,
         timeoutMs:
           opts.timeoutMs ?? DEFAULT_TIMEOUT_MS + SUGGEST_TIMEOUT_PER_ITEM_MS * window.length,
-        repair: repairGeneralize,
+        repair: (value) => repairGeneralize(value, shown, plan.projects),
         check: (value) => generalizeProblems(value, shown, plan.projects),
       });
       if (!checked.ok) {
-        stopped = true;
+        if (!checked.invalidAnswer) stopped = true;
         item(key, "failed", `${label}: ${checked.error}`);
+        const first = checked.invalidAnswer && checked.problems[0];
+        if (first) {
+          const line = `  ${label}: ${terminalExcerpt(first.replace(/^G\d+ /, ""), 200)}`;
+          if (progress) progress.note(line);
+          else output.write(`${line}\n`);
+        }
         return {
           kind: "failed",
           failure: {
             window: index + 1,
+            invalidAnswer: checked.invalidAnswer,
             error: checked.error,
             problems: checked.problems,
             raw: checked.raw,
@@ -412,7 +481,11 @@ async function processWindows(opts: GeneralizeStageOptions): Promise<WindowOutco
         resolved,
       });
       opts.onBatch?.(index, result.lessons);
-      // Corrections and local repairs are not printed: only the outcome is.
+      if (checked.repairs.length) {
+        const line = `  ${label}: ${terminalExcerpt(checked.repairs.join(". "), 280)}`;
+        if (progress) progress.note(line);
+        else output.write(`${line}\n`);
+      }
       item(key, "done", `${label}: ${counts(result)}`);
       return {
         kind: "success",
@@ -470,6 +543,7 @@ export async function runGeneralizeStage(opts: GeneralizeStageOptions): Promise<
     lessons: 0,
     reused: 0,
     errors: [],
+    failures: [],
     lessonList: [],
     setAside: [],
     completedWindows: 0,
@@ -487,6 +561,7 @@ export async function runGeneralizeStage(opts: GeneralizeStageOptions): Promise<
         blocked++;
       } else if (outcome.kind === "failed") {
         result.failure ??= outcome.failure;
+        result.failures.push(outcome.failure);
         result.errors.push(`Batch ${index + 1}: ${outcome.failure.error}`);
       } else {
         windows[outcome.key] = outcome.window;
@@ -523,14 +598,15 @@ export async function runGeneralizeStage(opts: GeneralizeStageOptions): Promise<
       // The finished windows are still worth showing: save them as an
       // incomplete set, unless that would replace a complete one (which stays
       // until a run finishes every window). Their checkpoints stay for reuse.
-      if (result.completedWindows && !keepWiderSet && (!previous || previous.incomplete)) {
+      if (result.completedWindows) {
         const covered = Object.values(windows).reduce((sum, w) => sum + w.input_ids.length, 0);
         const partial = buildArtifact(opts, resolved, windows, result, {
           windows_failed: plan.windows.length - result.completedWindows,
           candidates_not_covered: plan.inputs.length - covered,
         });
-        writeGeneralized(opts.home, partial);
-        result.artifact = partial;
+        if (!keepWiderSet && (!previous || previous.incomplete))
+          writeGeneralized(opts.home, partial);
+        result.artifact = GeneralizedArtifactSchema.parse(partial);
       }
       return result;
     }
@@ -566,7 +642,9 @@ export async function runGeneralizeStage(opts: GeneralizeStageOptions): Promise<
     return result;
   } catch (error) {
     const message = errorMessage(error);
-    result.failure ??= { error: message, problems: [message], raw: null };
+    const failure = { error: message, problems: [message], raw: null };
+    result.failure ??= failure;
+    result.failures.push(failure);
     result.errors.push(message);
     result.status = result.completedWindows ? "partial" : "failed";
     return result;

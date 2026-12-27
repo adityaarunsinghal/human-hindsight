@@ -4,6 +4,16 @@ All notable changes to Human Hindsight (formerly cc-hindsight) are documented he
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and the project aims
 to follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [2.2.0] - 2026-12-27
+
+- `npx human-hindsight --quick-demo` opens a private browser view and prints its link before the model calls begin. The flag approves three short requests using excerpts from up to 25 recent sessions. It uses the Fast plan and prefers Claude Code among ready CLIs. Preferences, Prompts and Subagents show labeled fictional examples until a personal result with a verified quotation arrives for each tab. The terminal reports how the run ended and gives the command for a deeper reflection in your regular library.
+- Preference summaries keep one assignment per input, record omissions and treat lessons containing project-specific details as contextual. Common words used as folder names can still appear in general advice.
+- If a preference batch still fails validation, the other batches finish. Subagents can use general lessons from the completed batches. An existing complete role suggestion is kept, and a rerun can retry unfinished batches. The same reflection avoids repeating a failed batch when it reaches the subagent step. [Issue #21](https://github.com/adityaarunsinghal/human-hindsight/issues/21)
+
+### Upgrading
+
+- Existing completed preference batches and role suggestions carry forward. If you downgrade to 2.1.3, it can read completed suggestions but cannot open a 2.2.0 suggestion that still has pending preferences. Finish those batches on 2.2.0 first if you need that suggestion on 2.1.3.
+
 ## [2.1.3] - 2026-11-24
 
 - Codex reads one historical session per request in a fresh, ephemeral process. Human Hindsight discovers enabled MCP servers once per runner and disables them for tool-free calls, which saves startup time on machines with configured servers.
@@ -875,6 +885,7 @@ author), library browsing and curation (`list`, `show`, `copy`, `edit`, `rate`,
 `prune`, `status`), the `preferences` CLAUDE.md aggregator, input budgets, and
 hardened packaging.
 
+[2.2.0]: https://github.com/adityaarunsinghal/human-hindsight/compare/v2.1.3...v2.2.0
 [2.1.3]: https://github.com/adityaarunsinghal/human-hindsight/compare/v2.1.2...v2.1.3
 [2.1.2]: https://github.com/adityaarunsinghal/human-hindsight/compare/v2.1.1...v2.1.2
 [2.1.1]: https://github.com/adityaarunsinghal/human-hindsight/compare/v2.1.0...v2.1.1

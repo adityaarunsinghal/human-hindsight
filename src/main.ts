@@ -150,6 +150,12 @@ export const main = defineCommand({
     // The home screen's own options are not shared with the commands, so they
     // are read here rather than declared on the root.
     const own = parseArgs(rawArgs, { ...sharedArgs, ...homeArgs });
+    if (own["quick-demo"]) {
+      const { runQuickDemo } = await import("./commands/quick-demo.js");
+      const code = await runQuickDemo({ ...args, "dry-run": own["dry-run"] });
+      if (code !== 0) process.exitCode = code;
+      return;
+    }
     const code = await runHome({ ...args, yes: own.yes, "dry-run": own["dry-run"] });
     if (code !== 0) process.exitCode = code;
   }),

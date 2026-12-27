@@ -37,8 +37,8 @@ import { type AggregatedPreference, preferenceId, readObservedPreferences } from
  *   SA1  lesson ids are unique
  *   SA2  role names are unique (each is kebab-case by the field schema)
  *   SA3  every lesson id named by a role, `shared` or a playbook exists
- *   SA4  every lesson and set-aside `source_ids` entry is an input id
- *   SA5  every input id appears exactly once across lessons and set-asides
+ *   SA4  every lesson, set-aside and unfinished source ID belongs to an input
+ *   SA5  every input id appears exactly once across lessons, set-asides and unfinished inputs
  *   SA6  every `generalized` lesson is placed in a role, in `shared` or in a playbook
  *   SA7  no `contextual` or `historical` lesson is placed in a role or in `shared`
  *   SA8  2 to 15 roles (field bound)
@@ -157,6 +157,8 @@ export const CoverageSchema = z.object({
   source_candidates: count,
   mapped: count,
   set_aside: count,
+  /** Inputs from a batch that still needs a valid answer. Absent in complete suggestions. */
+  not_summarized: count.optional(),
   disposition_counts: z.object({ generalized: count, contextual: count, historical: count }),
   roles: z.record(z.string(), z.object({ lesson_count: count })),
   shared_count: count,
@@ -198,6 +200,8 @@ const BaseArtifactSchema = z.object({
   inputs: z.array(SuggestionInputSchema),
   lessons: z.array(LessonSchema),
   set_aside: z.array(SetAsideSchema),
+  /** Real input IDs from unfinished batches. They remain eligible on the next run. */
+  not_summarized: z.array(z.string().min(1)).min(1).optional(),
   roles: z.array(RoleSchema).min(MIN_ROLES).max(MAX_ROLES),
   shared: z.array(z.string().min(1)).max(MAX_SHARED),
   playbooks: z.array(PlaybookSchema),
@@ -207,7 +211,7 @@ const BaseArtifactSchema = z.object({
 /** The parts of an artifact the coverage ledger is computed from. */
 export type CoverageParts = Pick<
   SuggestionArtifact,
-  "inputs" | "lessons" | "set_aside" | "roles" | "shared" | "playbooks"
+  "inputs" | "lessons" | "set_aside" | "not_summarized" | "roles" | "shared" | "playbooks"
 >;
 
 /** Pure: the coverage ledger the artifact must carry (rule SA11). */
@@ -226,6 +230,7 @@ export function computeCoverage(parts: CoverageParts): Coverage {
     source_candidates: parts.inputs.length,
     mapped: mapped.size,
     set_aside: setAside.size,
+    ...(parts.not_summarized && { not_summarized: parts.not_summarized.length }),
     disposition_counts,
     roles,
     shared_count: parts.shared.length,
@@ -301,6 +306,9 @@ export function suggestionProblems(artifact: z.infer<typeof BaseArtifactSchema>)
       where: `set-aside ${index + 1}`,
       ids: item.source_ids,
     })),
+    ...(artifact.not_summarized
+      ? [{ where: "unfinished batch", ids: artifact.not_summarized }]
+      : []),
   ];
   for (const { where, ids } of sources) {
     for (const id of ids) {
@@ -552,6 +560,19 @@ export function readSuggestion(
 }
 
 const IGNORED_PROJECT_WORDS = new Set(["unknown", "workspace", "src", "tmp"]);
+// Common folder names are also everyday words in working instructions. In
+// prose, require an explicit repository reference before treating one as a name.
+const COMMON_FOLDER_WORDS = new Set(
+  (
+    "agent agents analysis archive archives assets backend backup backups browser build builds cache client " +
+    "code coding config content core data demo demos design desktop development dist docs documents draft drafts " +
+    "example examples export exports frontend general history home images input jobs knowledge launch learning " +
+    "library local logs main media memory models notes output package packages personal plan plans playground " +
+    "portfolio practice private project projects prototype public reading references release releases reports research " +
+    "review reviews samples sandbox scripts server service services shared site skills source sources study support " +
+    "task tasks templates test testing tests tools training utils website work workshop workshops writing"
+  ).split(" "),
+);
 // A drive letter must stand alone, so `coordinator:\n` in JSON-escaped text is
 // not read as `r:\`.
 const ABSOLUTE_PATH =
@@ -565,8 +586,8 @@ function escapeRegExp(value: string): string {
  * Pure: the project names and absolute paths that make `text` non-portable.
  * Project names match case-insensitively as whole words (letters, digits, `_`
  * and `-` count as word characters, so `web` does not match `webapp`). Names
- * shorter than 4 characters and the generic words `unknown`, `workspace`,
- * `src` and `tmp` are ignored. Each hit is reported once, project names first
+ * shorter than 4 characters and placeholder names are ignored. Common folder
+ * words need explicit repository context. Each hit is reported once, project names first
  * in the order given, then paths in text order.
  */
 export function projectNameViolations(text: string, projects: string[]): string[] {
@@ -576,8 +597,13 @@ export function projectNameViolations(text: string, projects: string[]): string[
     const name = project.trim();
     const key = name.toLowerCase();
     if (name.length < 4 || IGNORED_PROJECT_WORDS.has(key) || seen.has(key)) continue;
+    const word = `(?<![\\p{L}\\p{N}_-])${escapeRegExp(name)}(?![\\p{L}\\p{N}_-])`;
+    const repository = "(?:repo(?:sitory)?|project)\\b";
+    const quote = "[`'\"]";
     const pattern = new RegExp(
-      `(?<![\\p{L}\\p{N}_-])${escapeRegExp(name)}(?![\\p{L}\\p{N}_-])`,
+      COMMON_FOLDER_WORDS.has(key)
+        ? `(?:\\b${repository}\\s+(?:(?:named|called)\\s+${quote}?|${quote})${word}|(?:\\b(?:the|our|my)\\s+${quote}?|${quote})${word}${quote}?\\s+${repository})`
+        : word,
       "iu",
     );
     if (pattern.test(text)) {

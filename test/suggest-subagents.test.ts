@@ -211,7 +211,7 @@ function role(name: string, lessonIds: string[]) {
 /**
  * A fake runner that answers each stage from the prompt it is given, the way a
  * cooperative model would. `faults[stage]` makes that many first calls of the
- * stage return a response that breaks one rule (G2, P5, A1). A boolean array
+ * stage return a response that breaks one rule (G1, P5, A1). A boolean array
  * instead picks the faulty calls one by one (`[true, false, true, true]`), for
  * tests that need a window to pass before a later one fails.
  */
@@ -247,7 +247,7 @@ function fakeRunner(faults: Partial<Record<Stage, number | boolean[]>> & { omit?
         });
       }
       const portable = lessons.find((lesson) => lesson.disposition === "generalized");
-      if (faulty && portable) portable.instruction += " This was learned in atlas-billing.";
+      if (faulty && portable) portable.source_ids.push("p999");
       return { lessons, set_aside };
     }
     if (stage === "propose") {
@@ -447,7 +447,7 @@ describe("helpers", () => {
       disposition: "generalized" as const,
       source_ids: ["a"],
     };
-    const fine = { ...lesson, title: "fits" };
+    const fine = { ...lesson, title: "fits", source_ids: ["b"] };
     const { value, notes } = repairGeneralize({ lessons: [lesson, fine], set_aside: [] });
     expect(notes).toEqual(["lesson 1: title trimmed from 81 to 80 characters"]);
     expect(value.lessons[0]?.title).toHaveLength(80);
@@ -1015,8 +1015,8 @@ describe("suggest-subagents stages", () => {
     expect(fake.count("merge")).toBe(0);
     expect(fake.count("author")).toBe(3);
     const second = (stage: Stage) => fake.calls.filter((c) => c.stage === stage)[1]?.prompt ?? "";
-    expect(second("generalize")).toContain("Your previous response could not be used (G2 ");
-    expect(second("generalize")).toContain('names "atlas-billing"');
+    expect(second("generalize")).toContain("Your previous response could not be used (G1 ");
+    expect(second("generalize")).toContain('unknown input id "p999"');
     expect(second("propose")).toContain('(P5 role "evidence-checker" carries contextual lesson');
     expect(second("author")).toContain("(A1 prompt (10 characters)");
     // The rules go back to the model; the person sees only the outcome, with no
@@ -1025,7 +1025,7 @@ describe("suggest-subagents stages", () => {
     expect(readSuggestion(home)?.artifact.roles.every((r) => r.prompt)).toBe(true);
   });
 
-  it("checkpoints each accepted generalize window and a rerun reuses them without model calls", async () => {
+  it("suggests roles from the finished batch, then retries only the pending batch and updates coverage", async () => {
     const home = libraryHome();
     const budget = String(twoWindowBudget(home));
     // Call 1 (window 1) is faulty, call 2 corrects it; calls 3 and 4 (window 2) are both faulty and stop the run.
@@ -1035,26 +1035,34 @@ describe("suggest-subagents stages", () => {
       { yes: true, "input-budget": budget, model: "gen-model", concurrency: "1" },
       { runner: first.runner },
     );
-    expect(stopped.code).toBe(1);
+    expect(stopped.code).toBe(0);
     expect(first.count("generalize")).toBe(4);
-    expect(first.count("propose")).toBe(0);
+    expect(first.count("propose")).toBeGreaterThan(0);
     const checkpointFile = path.join(
       path.dirname(suggestionPath(home)),
       GENERALIZE_CHECKPOINT_FILE,
     );
     expect(fs.existsSync(checkpointFile)).toBe(true);
     expect(Object.keys(readGeneralizeCheckpoints(home))).toHaveLength(1);
-    const partial = JSON.parse(
-      fs.readFileSync(
-        path.join(path.dirname(suggestionPath(home)), SUGGESTION_PARTIAL_FILE),
-        "utf8",
-      ),
+    const saved = readSuggestion(home);
+    if (!saved?.artifact.not_summarized)
+      throw new Error("expected pending inputs in the suggestion");
+    const { coverage } = saved.artifact;
+    expect(saved.stale).toBe(false);
+    expect(coverage.not_summarized).toBe(saved.artifact.not_summarized.length);
+    expect(coverage.mapped + coverage.set_aside + saved.artifact.not_summarized.length).toBe(14);
+    expect(saved.artifact.roles.every((role) => role.prompt)).toBe(true);
+    expect(stopped.text).toContain(
+      `Suggested 2 roles from ${14 - saved.artifact.not_summarized.length} of 14 preferences`,
     );
-    expect(partial.checkpointed_windows).toBe(1);
-    // The hint is the exact command to rerun with the same selection.
-    expect(partial.resume_hint).toMatch(/^npx human-hindsight suggest-subagents /);
-    expect(partial.resume_hint).toContain(`--input-budget=${budget}`);
-    expect(partial.resume_hint).toContain("--model=gen-model");
+    expect(stopped.text).toContain("To retry the unfinished batches");
+    expect(stopped.text).toContain(`--input-budget=${budget}`);
+    expect(stopped.text).toContain("--model=gen-model");
+    expect(
+      strip(renderStatus({ home, claudeDir: path.join(home, "no-claude"), source: "claude" })),
+    ).toContain("2 roles, partial");
+    const files = renderSubagentTree(saved.artifact, { target: "all" });
+    expect(files.get("README.md")).toContain("still need a summary");
 
     // Same selection, same model: window 1 is reused, only window 2 is called.
     const second = fakeRunner();
@@ -1070,6 +1078,7 @@ describe("suggest-subagents stages", () => {
       "1 call to summarize preferences (1 batch reused from saved work)",
     );
     expect(readSuggestion(home)?.artifact.roles).toHaveLength(2);
+    expect(readSuggestion(home)?.artifact.not_summarized).toBeUndefined();
     // A saved suggestion clears the checkpoints.
     expect(fs.existsSync(checkpointFile)).toBe(false);
   });
@@ -1089,6 +1098,29 @@ describe("suggest-subagents stages", () => {
     const rerun = fakeRunner();
     await run(home, { yes: true, "input-budget": budget, ...args }, { runner: rerun.runner });
     expect(rerun.count("generalize")).toBe(2);
+  });
+
+  it("keeps a previously complete suggestion when a new run has only partial summaries", async () => {
+    const home = libraryHome();
+    const args = {
+      yes: true,
+      "input-budget": String(twoWindowBudget(home)),
+      concurrency: "1",
+      model: "gen-model",
+    };
+    expect((await run(home, args, { runner: fakeRunner().runner })).code).toBe(0);
+    const original = fs.readFileSync(suggestionPath(home));
+    const partial = fakeRunner({ generalize: [false, true, true] });
+    const result = await run(
+      home,
+      { ...args, "fresh-generalize": true },
+      { runner: partial.runner },
+    );
+    expect(result.code).toBe(1);
+    expect(partial.count("propose")).toBe(0);
+    expect(fs.readFileSync(suggestionPath(home))).toEqual(original);
+    expect(result.text).toContain("Your previous suggestion is still at");
+    expect(result.text).toContain("npx human-hindsight suggest-subagents");
   });
 
   it("ignores a checkpoint whose saved result no longer passes the checks for its window", async () => {

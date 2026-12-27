@@ -37,6 +37,7 @@ import {
 import {
   type GeneralizeResult,
   planGeneralize,
+  type ReflectedSummaries,
   runGeneralizeStage,
 } from "../distill/generalize.js";
 import {
@@ -596,6 +597,7 @@ export async function runDistill(args: DistillArgs, deps: DistillDeps = {}): Pro
   write();
 
   let code: number;
+  let reflected: ReflectedSummaries | undefined;
   try {
     code = await distillSelectedSessions({
       home,
@@ -616,6 +618,11 @@ export async function runDistill(args: DistillArgs, deps: DistillDeps = {}): Pro
       truncate,
       timeoutMs,
       mute: quiet.mute,
+      onSummaries: args.subagents
+        ? (summaries) => {
+            reflected = summaries;
+          }
+        : undefined,
     });
   } finally {
     await session.finalize();
@@ -649,7 +656,14 @@ export async function runDistill(args: DistillArgs, deps: DistillDeps = {}): Pro
         ...(args["follow-up"] === false && { "follow-up": false }),
         ...(args.verbose && { verbose: true }),
       },
-      { approved: true, input: deps.input, output: out, host: deps.host, runners: deps.runners },
+      {
+        approved: true,
+        reflected,
+        input: deps.input,
+        output: out,
+        host: deps.host,
+        runners: deps.runners,
+      },
     );
   }
   if (
@@ -840,6 +854,7 @@ async function distillSelectedSessions(opts: {
   timeoutMs?: number;
   /** Silence this run's output after Ctrl-C has printed its line. */
   mute?: () => void;
+  onSummaries?(summaries: ReflectedSummaries): void;
 }): Promise<number> {
   const { home, explicitArgs, deps, clusterBatchSize, budget, truncate, timeoutMs } = opts;
   let { session, args } = opts;
@@ -1359,6 +1374,7 @@ async function distillSelectedSessions(opts: {
       })
         .then(
           (result): SummaryOutcome => {
+            opts.onSummaries?.({ plan: preferences, result });
             const incomplete = result.status !== "done";
             liveLibrary?.update({ kind: incomplete ? "interrupted" : "complete" });
             return {

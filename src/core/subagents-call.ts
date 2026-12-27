@@ -15,7 +15,7 @@ export type CheckedResult<T> =
       firstProblems: string[];
       resolved?: ResolvedCall;
     }
-  | { ok: false; error: string; problems: string[]; raw: unknown };
+  | { ok: false; error: string; problems: string[]; raw: unknown; invalidAnswer: boolean };
 
 /** Validate the structure and the stage rules. Only the accepted response supplies provenance. */
 export async function runChecked<T>(opts: {
@@ -88,7 +88,14 @@ export async function runChecked<T>(opts: {
     return { ok: true, value, corrected: attempts > 1, repairs, firstProblems, resolved };
   } catch (error) {
     const message = error instanceof Error ? error.message : String(error);
-    return { ok: false, error: message, problems: problems.length ? problems : [message], raw };
+    return {
+      ok: false,
+      error: message,
+      problems: problems.length ? problems : [message],
+      raw,
+      invalidAnswer:
+        problems.length > 0 || (error instanceof AgentRunnerError && error.kind === "validation"),
+    };
   }
 }
 

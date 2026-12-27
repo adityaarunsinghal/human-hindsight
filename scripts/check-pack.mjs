@@ -42,8 +42,11 @@ import { gunzipSync } from "node:zlib";
 //                                  one port for the view on a remote machine, ordered runners.
 //                                  The tarball reached 279,225 bytes, so its compressed
 //                                  budget goes from 280_000 to 290_000.
-export const BUNDLE_BUDGET = 820_000;
-export const TARBALL_BUDGET = 290_000;
+//   2.2.0      ~845 kB    855_000  Bounded quick-demo inputs, verified previews in three GUI tabs
+//                                  and partial preference-batch recovery. The ~292 kB tarball
+//                                  has a 300_000-byte compressed budget.
+export const BUNDLE_BUDGET = 855_000;
+export const TARBALL_BUDGET = 300_000;
 
 // The oldest Node the launcher is checked against.
 const OLDEST_NODE_MAJOR = 18;
