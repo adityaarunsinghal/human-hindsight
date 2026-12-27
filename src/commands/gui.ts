@@ -157,12 +157,30 @@ function writeRedirectFile(
 /** The name every opener file takes: `gui-open-` and 16 hex digits. */
 const REDIRECT_FILE = /^gui-open-[0-9a-f]{16}\.html$/;
 
+/** Open a private redirect file. The server removes it on authentication or shutdown. */
+export function openGuiAddress(
+  home: string,
+  address: string,
+  opener = (file: string) => openWith(browserCommands(process.env, process.platform), file),
+) {
+  const redirect = writeRedirectFile(home, address);
+  const opened = redirect
+    ? opener(redirect.file)
+        .catch(() => false)
+        .then((ok) => {
+          if (!ok) redirect.remove();
+          return ok;
+        })
+    : Promise.resolve(false);
+  return { opened, remove: () => redirect?.remove() };
+}
+
 /**
  * Remove opener files an earlier server left in the data home when it was
  * killed before it could remove its own. Each only redirects to an address
  * whose session key died with that server. Nothing else is touched.
  */
-function removeStaleRedirects(home: string): void {
+export function removeStaleRedirects(home: string): void {
   let names: string[];
   try {
     names = fs.readdirSync(home);
@@ -211,7 +229,7 @@ export async function runGui(
   const home = resolvePaths(args).home;
   removeStaleRedirects(home);
   // The redirect file, while the browser is on its way to the page.
-  let redirect: ReturnType<typeof writeRedirectFile>;
+  let redirect: ReturnType<typeof openGuiAddress> | undefined;
   const onAuthenticated = () => redirect?.remove();
   let gui: GuiServer;
   if (args.port !== undefined) {
@@ -256,10 +274,8 @@ export async function runGui(
     );
   } else if (args.open !== false) {
     const opener = deps.openBrowser ?? ((file) => openWith(browserCommands(env, platform), file));
-    redirect = writeRedirectFile(home, address);
-    const opened = redirect ? await opener(redirect.file).catch(() => false) : false;
-    // Nothing will load the page, so nothing will remove the file later.
-    if (!opened) redirect?.remove();
+    redirect = openGuiAddress(home, address, opener);
+    const opened = await redirect.opened;
     output.write(
       opened ? "Opened in your browser.\n" : "Open the address above in your browser.\n",
     );

@@ -101,11 +101,15 @@ export const sharedArgs = {
 } as const;
 
 /**
- * Options of the bare command only (the home screen). Each one prints the
- * setup summary and the next command instead of the menu, and stdin is never
- * read. They are not shared: `status --yes` stays an unknown option.
+ * Options of the bare command only. The guided start and quick demo each
+ * handle their own noninteractive paths.
  */
 export const homeArgs = {
+  "quick-demo": {
+    type: "boolean",
+    description:
+      "Open a live preview and send excerpts from up to 25 recent sessions to your coding CLI without asking",
+  },
   "dry-run": {
     type: "boolean",
     description: "Print the setup summary and the next command; nothing runs",

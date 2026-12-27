@@ -29,7 +29,9 @@ npx human-hindsight
 
 ## Your first reflection
 
-Choose **Reflect on my history**. If you have more than 25 eligible sessions, you can start with the latest 25 or use them all. If several coding tools are ready, choose which one will run the reflection. The plan names the tool, the models, the expected calls and the text your provider will receive. Press `s` to start.
+For a quick look, run `npx human-hindsight --quick-demo`. The flag opens a private browser view and approves a short preview using excerpts from up to 25 recent sessions without asking a question. It prefers Claude Code and can use another ready coding CLI. The selected text goes to that CLI's provider and the calls use your tokens. Preferences, Prompts and Subagents start with labeled fictional examples and show your results as they arrive.
+
+For a guided reflection, run `npx human-hindsight` and choose **Reflect on my history**. If you have more than 25 eligible sessions, you can start with the latest 25 or use them all. If several coding tools are ready, choose which one will run the reflection. The plan names the tool, the models, the expected calls and the text your provider will receive. Press `s` to start.
 
 As each session is read, the terminal names the project, what you were trying to do, how it ended and any preference the tool picked up. Once your prompts are saved, open the local link in the terminal. The **Preferences** tab fills in as the remaining batches finish.
 

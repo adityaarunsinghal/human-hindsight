@@ -45,7 +45,14 @@ import { loadTasks } from "../distill/checkpoints.js";
 import { acquireWriterLock, WriterBusyError } from "../distill/operations.js";
 import { GUI_CSS, GUI_HTML, GUI_JS } from "./assets.js";
 import { readHighlights, savedAgreements } from "./highlights.js";
+import { TABS } from "./landing.js";
 import type { LiveBatches } from "./live-batches.js";
+import {
+  quickDemoCardsFile,
+  quickDemoFile,
+  readQuickDemo,
+  readQuickDemoCards,
+} from "./quick-demo-home.js";
 import { SESSION_HEADER } from "./session.js";
 import { exportFilename } from "./subagents-view.js";
 
@@ -90,6 +97,7 @@ export interface GuiPreference {
 }
 
 export interface GuiSnapshot {
+  quickDemoCards?: ReturnType<typeof readQuickDemoCards>;
   entries: GuiEntry[];
   preferences: GuiPreference[];
   preferencesMarkdown: string;
@@ -132,6 +140,11 @@ export interface GuiSubagents {
 
 export type { GuiAgreements } from "./highlights.js";
 
+export interface GuiRevision {
+  revision: string;
+  quickDemo?: { message?: string };
+}
+
 /** Check publication metadata without rereading prompts, transcripts or JSON contents. */
 function libraryRevision(home: string): string {
   const library = path.join(home, "library");
@@ -140,6 +153,8 @@ function libraryRevision(home: string): string {
     path.join(library, PREFERENCE_REVIEW_FILE),
     path.join(library, CONSOLIDATED_PREFERENCES_FILE),
     suggestionPath(home),
+    quickDemoFile(home),
+    ...TABS.map((tab) => quickDemoCardsFile(home, tab)),
     ...[
       "distill/digests.json",
       "distill/tasks.json",
@@ -342,6 +357,7 @@ function librarySnapshot(home: string, reviewToken: string): GuiSnapshot {
   );
   const command = commandFor(home);
   return {
+    quickDemoCards: readQuickDemo(home) ? readQuickDemoCards(home) : undefined,
     entries,
     preferences,
     preferencesMarkdown: aggregated.length
@@ -586,7 +602,11 @@ export function createGuiHandler(opts: {
         return reply(200, GUI_JS, "text/javascript; charset=utf-8");
       case "/api/library/revision":
         try {
-          return json({ revision: `${libraryRevision(home)}-${opts.liveBatches?.revision ?? 0}` });
+          const quickDemo = readQuickDemo(home);
+          return json({
+            revision: `${libraryRevision(home)}-${opts.liveBatches?.revision ?? 0}`,
+            quickDemo: quickDemo && { message: opts.liveBatches?.message ?? quickDemo.message },
+          } satisfies GuiRevision);
         } catch {
           return failed("Could not check for library updates.");
         }

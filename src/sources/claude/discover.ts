@@ -192,6 +192,27 @@ export function discoverProjects(
   return projects;
 }
 
+/** Use filesystem timestamps to choose sessions before opening project-name headers. */
+export function discoverRecentClaudeProjects(claudeDir: string, limit: number): ProjectInfo[] {
+  const inventory = discoverProjects(claudeDir, { countEntries: false, readProjectPaths: false });
+  const newest = new Set(
+    inventory
+      .flatMap((group) => group.sessions)
+      .sort((a, b) => b.mtime.getTime() - a.mtime.getTime() || a.path.localeCompare(b.path))
+      .slice(0, limit),
+  );
+  const projects = inventory.flatMap((group) => {
+    const sessions = group.sessions.filter((session) => newest.has(session));
+    if (!sessions.length) return [];
+    const decodedPath =
+      recordedProjectPath(group.dirName, sessions, readFileChunk) ?? group.decodedPath;
+    const shortName = path.posix.basename(decodedPath.replaceAll("\\", "/")) || group.dirName;
+    return [{ ...group, decodedPath, shortName, sessions }];
+  });
+  disambiguateShortNames(projects);
+  return projects;
+}
+
 /**
  * List top-level `*.jsonl` sessions in a project dir, newest first.
  *

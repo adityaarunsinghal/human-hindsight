@@ -139,6 +139,7 @@ async function loadKit() {
       generalized: "src/core/generalized.ts",
       subagents: "src/core/subagents.ts",
       prompts: "src/distill/prompts/generalize.ts",
+      quickDemo: "src/gui/quick-demo-home.ts",
     },
     outDir: out,
     platform: "node",
@@ -154,6 +155,7 @@ async function loadKit() {
     ...(await load("generalized")),
     ...(await load("subagents")),
     ...(await load("prompts")),
+    ...(await load("quickDemo")),
   };
 }
 const kit = await loadKit();
@@ -1672,6 +1674,59 @@ try {
   assert.equal(await evaluate("location.href.includes('token')"), false);
   assert.equal(await evaluate('document.getElementById("notice").hidden'), true);
 
+  // Start with the same empty, isolated home the quick demo opens before reading history.
+  const demoHome = path.join(scratch, "quick-demo");
+  kit.markQuickDemo(demoHome, "Looking for recent sessions.");
+  const demo = await startGui(demoHome);
+  await open(demo, "preferences");
+  const demoTabs = ["preferences", "prompts", "subagents"];
+  const showing = (selector) =>
+    evaluate(
+      `[...document.querySelectorAll(${JSON.stringify(selector)})].filter(el => el.checkVisibility()).map(el => el.textContent)`,
+    );
+  for (const tab of demoTabs) {
+    await evaluate(`document.getElementById("${tab}-tab").click()`);
+    assert.deepEqual(await showing(".demo-example > p.muted:first-child"), ["Fictional example"]);
+    assert.deepEqual(await showing(".demo-results"), []);
+  }
+  kit.markQuickDemo(demoHome, "No signed-in runner. Explore the fictional examples.");
+  await until(
+    () =>
+      evaluate(
+        'document.getElementById("demo-status").textContent.includes("No signed-in runner")',
+      ),
+    "empty demo shows the final fallback",
+  );
+  for (const tab of demoTabs) {
+    await evaluate(`document.getElementById("${tab}-tab").click()`);
+    const card = {
+      title: `A saved result for ${tab}`,
+      body: "Verify what happens on a second import.",
+      source: "Claude Code · Example project",
+      quote: "Run the same import twice.",
+    };
+    kit.saveQuickDemoCards(demoHome, tab, [card]);
+    await until(
+      async () => (await showing(".demo-results h2")).includes(card.title),
+      `saved ${tab} arrive on the active tab`,
+    );
+    assert.deepEqual(await showing(".demo-example"), []);
+    assert.deepEqual(await showing(".demo-results blockquote"), [card.quote]);
+    assert.deepEqual(await showing(".demo-results blockquote + p"), [card.source]);
+    await evaluate(`document.getElementById("copy-demo-${tab}-0").click()`);
+    assert.equal(await evaluate("window.__copied"), card.body);
+  }
+  kit.markQuickDemo(demoHome, "Quick demo complete.");
+  await until(
+    () => evaluate('document.getElementById("demo-status").textContent === "Quick demo complete."'),
+    "demo completes on the active tab",
+  );
+  await screenshot("quick-demo-complete");
+  await open(demo, "prompts");
+  assert.deepEqual(await showing(".demo-results h2"), ["A saved result for prompts"]);
+  assert.deepEqual(await showing("#demo-status"), ["Quick demo complete."]);
+  await stopGui(demo);
+
   // Preferences win over a saved suggestion on a first visit.
   const guided = await startGui(guidedHome);
   await checkWire(guided, "keep the change small");
@@ -2223,14 +2278,13 @@ try {
   assert.equal(errors.length, 0, JSON.stringify(errors));
 
   // Every request: /api ones carry the key in a header, and no address contains it.
-  const tokens = [legacy.token, guided.token, large.token, upgraded.token];
+  const visitedServers = [legacy, demo, guided, large, upgraded];
   const sent = network.filter((entry) => /^https?:/.test(entry.url));
   assert.ok(sent.length > 20, `recorded ${sent.length} requests`);
   for (const entry of sent) {
-    for (const token of tokens) assert.ok(!entry.url.includes(token), `key in ${entry.url}`);
-    const server = [legacy, guided, large, upgraded].find((candidate) =>
-      entry.url.startsWith(`${candidate.base}/`),
-    );
+    for (const { token } of visitedServers)
+      assert.ok(!entry.url.includes(token), `key in ${entry.url}`);
+    const server = visitedServers.find((candidate) => entry.url.startsWith(`${candidate.base}/`));
     assert.ok(server, `external request: ${entry.url}`);
     if (new URL(entry.url).pathname.startsWith("/api/")) {
       // Also after a reload, every request carries this server's key.
@@ -2331,6 +2385,7 @@ try {
           "each overview: one sentence, 2 or 3 highlights with reasons, one action, a labelled region",
           "tab activation moves focus to the panel heading",
           "agreement drill-down to the preferences behind it and their quotations",
+          "quick demo shows labeled fictional examples without history or a runner, refreshes each active tab when its own saved cards arrive, copies a grounded result, and preserves the final status when reopened",
           `a library of ${LARGE.general + LARGE.project + LARGE.oneTime} agreements: grouped overview, true counts, a group opens, one-time notes behind one disclosure, at 1280 and 360px in both themes, nothing cut off`,
           "switching tabs keeps the open item, the open groups, and the scroll",
           "the skip link is the first Tab stop and moves focus to the content",

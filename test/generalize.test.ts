@@ -298,6 +298,26 @@ describe("default preference batches", () => {
 });
 
 describe("working agreements stage, many calls in flight", () => {
+  it("runs later batches after a twice-rejected answer and resumes just the rejected batch", async () => {
+    const home = agreementsHome();
+    const fake = fakeGeneralize();
+    let rejected = 0;
+    const runner: RunnerFn = async (call) => {
+      if (inputsOf(call.prompt)[0]?.text.startsWith("Bravo")) {
+        rejected++;
+        return call.schema.parse({ lessons: [], set_aside: [] });
+      }
+      return fake.runner(call);
+    };
+    const { result } = await generalize(home, runner, { concurrency: 1 });
+    expect(result.status).toBe("partial");
+    expect(result.completedWindows).toBe(3);
+    expect(rejected).toBe(2);
+    expect(fake.calls).toEqual(["A", "C", "D"]);
+    const resumed = fakeGeneralize();
+    expect((await generalize(home, resumed.runner)).result.status).toBe("done");
+    expect(resumed.calls).toEqual(["B"]);
+  });
   it("a failed window starts nothing new, lets running windows finish and checkpoints them; a rerun calls only the failed window", async () => {
     const home = agreementsHome();
     const gates = new Map(["A", "B", "C", "D"].map((letter) => [letter, deferred()]));
@@ -659,6 +679,47 @@ describe("saved working agreements", () => {
 });
 
 describe("identifiers the model hands back", () => {
+  it("locally repairs a partially grounded answer without retrying, and checkpoints real source IDs", async () => {
+    const home = agreementsHome(PREFS, ["build", "harbor-ledger"]);
+    const lesson = {
+      instruction: "Run a build and review the results before passing the change to a teammate.",
+      applies_when: "During a review.",
+      exceptions: "",
+      disposition: "generalized",
+    };
+    let calls = 0;
+    const runner = (async () => {
+      calls++;
+      return {
+        lessons: [
+          { ...lesson, title: "Review the build", source_ids: ["p1", "p1"] },
+          { ...lesson, title: "Check harbor-ledger", source_ids: ["p1", "p2"] },
+          {
+            ...lesson,
+            title: "Check the file",
+            exceptions: "Except at /home/dev/repo.",
+            source_ids: ["p3"],
+          },
+        ],
+        set_aside: [{ source_ids: ["p1"], reason: "Repeated." }],
+      };
+    }) as unknown as RunnerFn;
+    const { plan, result } = await generalize(home, runner, { windowSize: 4 });
+    expect(calls).toBe(1);
+    expect(result.status).toBe("done");
+    expect(result.lessonList.map((l) => l.disposition)).toEqual([
+      "generalized",
+      "contextual",
+      "contextual",
+    ]);
+    const ids = plan.windows[0]?.map((row) => row.id) ?? [];
+    expect(result.lessonList.map((l) => l.source_ids)).toEqual(ids.slice(0, 3).map((id) => [id]));
+    expect(result.setAside).toEqual([
+      { source_ids: ids.slice(3), reason: expect.stringContaining("did not assign") },
+    ]);
+    expect((await generalize(home, runner, { windowSize: 4 })).result.reused).toBe(1);
+    expect(calls).toBe(1);
+  });
   it("are short aliases in the call, and the real ids everywhere they are saved", async () => {
     const home = agreementsHome();
     const prompts: string[] = [];
@@ -715,9 +776,10 @@ describe("identifiers the model hands back", () => {
     expect(result.failure?.error).toBe(
       "the answer failed its checks twice: it did not place every preference exactly once",
     );
-    // The exact rule messages stay in the record, not on screen.
+    // The command names the offending input, and the saved record retains the rule ID.
     expect(result.failure?.problems[0]).toMatch(/^G1 /);
-    expect(lines.join("")).not.toMatch(/\bG\d\b|\bp\d+\b/);
+    expect(lines.join("")).toContain('input "p1" appears 0 times');
+    expect(lines.join("")).not.toMatch(/\bG\d\b/);
   });
 
   it("an alias the window did not contain fails the window's checks", async () => {

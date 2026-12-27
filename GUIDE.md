@@ -15,6 +15,19 @@ Each step saves its results in your data home. A later run reuses whatever still
 - `npx human-hindsight reflect --no-prompts` reads sessions and summarizes preferences, and writes no prompts.
 - `npx human-hindsight reflect --no-prompts --subagents` goes on to choose and write subagent roles on the same approval. **Suggest subagents** on the first screen does this when nothing has been read yet.
 
+## Quick demo
+
+Run `npx human-hindsight --quick-demo` to open a private browser view immediately. The terminal prints the link before the model calls begin. All three tabs start with labeled fictional examples. The demo makes a separate request for each tab, so a preference, prompt or subagent can appear as soon as its answer is ready. Each personal result cites a passage matched against the selected excerpts. A tab with no personal result keeps its example.
+
+The flag approves the model calls. The demo takes short excerpts from up to 25 recent sessions and uses the Fast plan by default. Use `--recent 5` for a smaller sample or `--quality best` to change the plan. It prefers Claude Code and can use another ready coding CLI. Those calls use your sign-in and tokens with the chosen CLI's provider. If there is no history or no ready CLI, you can still explore the examples. On a remote machine, open the printed link through the port forward shown in the terminal.
+
+The demo uses a temporary library. Its link stays open for 30 minutes after the command exits. If your host needs to run the viewer in the same process, the terminal tells you to keep it open while browsing. The terminal gives the command for a deeper reflection in your regular library, preserving any source or project you selected. With readable live history, the command exports your messages first. If only saved exports are available, it reflects directly on those files.
+
+```sh
+npx human-hindsight export --no-follow-up && \
+  npx human-hindsight reflect --quality=best --min-substance=1 --truncate=extreme --subagents --yes --no-follow-up
+```
+
 ## Fast, Balanced, Best
 
 One choice sets the models and how hard they are asked to reason.
@@ -75,6 +88,7 @@ A session longer than the size limit per call (400,000 characters) is never shor
 
 ## Upgrading
 
+- **From 2.1.x to 2.2.0.** Your completed preference batches and role suggestions carry forward. Before downgrading, finish any pending preference batches on 2.2.0 so 2.1.3 can open the resulting role suggestion.
 - **From 2.1.0 to 2.1.2:** at the plan, Fast is `1`, Balanced `2` and Best `3`. A choice at the plan no longer keeps the run on that CLI; pass `--runner=<cli>` for that. Preference summaries are rebuilt once if your last run used a CLI chosen at the plan.
 - **From 1.x:** the first reflection reads your sessions again once. Hand-edited prompts, ratings and preference reviews are kept. Prompts whose group no longer exists are kept and listed apart; `npx human-hindsight prune` removes them.
 - `distill` still works as another name for `reflect`, and the `cc-hindsight` package still forwards to it.
@@ -86,6 +100,7 @@ A session longer than the size limit per call (400,000 characters) is never shor
 - **A CLI is installed but the run will not use it:** `npx human-hindsight doctor` gives the sign-in or install command.
 - **"... is changing this library":** another command is writing. Wait for it, or remove the folder the message names if nothing is running.
 - **Some sessions could not be read, or some prompts could not be written:** the rest is saved. The terminal prints the command that tries only those again.
+- **A preference batch failed validation.** Subagents can use general lessons from completed batches, and a partial suggestion reports how many preferences are still pending. If you have a complete saved suggestion, the command keeps it. Run the retry command printed in the terminal to reuse finished batches and retry the rest.
 - **A run was interrupted:** run the command the terminal printed. Finished reads, groups and prompts are reused.
 - **Start over:** `npx human-hindsight reflect --fresh` discards saved reads and grouping after asking. `--force` replaces a prompt you edited by hand.
 - **Menus do not draw well in your terminal:** add `--plain` for numbered prompts and static progress lines.

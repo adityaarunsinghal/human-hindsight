@@ -97,7 +97,8 @@ function footer(plain: boolean, command?: string): string {
 
 /** The bare command, then two first commands a newcomer can copy. */
 const START_HERE: [string, string][] = [
-  ["npx human-hindsight", "Reflect on your history or browse past reflections"],
+  ["npx human-hindsight", "Browse or reflect on your history"],
+  ["npx human-hindsight --quick-demo", "Preview up to 25 sessions with your CLI"],
   ["npx human-hindsight --dry-run", "See your setup and the next step"],
   ["npx human-hindsight reflect --dry-run", "Preview the reflection plan"],
 ];

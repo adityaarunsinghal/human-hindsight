@@ -14,6 +14,7 @@
  * ordinary automation, so export and status can say where its text went.
  */
 
+import path from "node:path";
 import { readFileLines } from "../read.js";
 import type {
   ExtractResult,
@@ -78,18 +79,21 @@ export function kiroSource(kiroDir: string): SessionSource {
     timeline(lines: string[]): TimelineEvent[] {
       return detectKiroFormat(lines) === "v3" ? kiroV3Timeline(lines) : kiroTimeline(lines);
     },
-    classify(session: SessionInfo & { project: string }) {
+    classify(session: SessionInfo & { project: string }, preview?: string[]) {
       // Ensure discovery ran at least once so metadata is populated.
       if (!discovered) discover({ countEntries: false });
       const meta = metaByPath.get(session.path);
       if (!meta) return undefined; // unknown session → keep (recall-oriented)
       let lines: string[];
       try {
-        lines = readFileLines(session.path);
+        lines = preview ?? readFileLines(session.path);
       } catch {
         return undefined; // unreadable → let the read-error path handle it
       }
-      if (detectKiroFormat(lines) === "v3") {
+      if (
+        (preview && path.basename(session.path) === "messages.jsonl") ||
+        detectKiroFormat(lines) === "v3"
+      ) {
         const verdict = classifyKiroV3Lines(meta, lines);
         if (verdict.include) return "interactive";
         // K15: a Kiro Crew run; its human side is read from the Crew store.

@@ -54,8 +54,10 @@ import {
 import {
   DEFAULT_WINDOW_SIZE,
   type GeneralizePlan,
+  OMITTED_PREFERENCE_REASON,
   planGeneralize,
   planWindows,
+  type ReflectedSummaries,
   resolveWindowSize,
   runGeneralizeStage,
   SUGGEST_TIMEOUT_PER_ITEM_MS,
@@ -170,6 +172,8 @@ export interface SuggestSubagentsDeps {
    * here named it, with its calls. The plan is still printed.
    */
   approved?: boolean;
+  /** The preceding reflect stage already attempted these preference batches. */
+  reflected?: ReflectedSummaries;
 }
 
 const GENERATE_ONLY = [
@@ -433,6 +437,12 @@ async function runExport(
     );
     write(dim(`refresh it with: ${hintCommand("suggest-subagents", args)}`));
   }
+  if (saved.artifact.coverage.not_summarized)
+    write(
+      yellow(
+        `This suggestion covers ${saved.artifact.inputs.length - saved.artifact.coverage.not_summarized} of ${counted(saved.artifact.inputs.length, "preference")}. Exporting the available roles.`,
+      ),
+    );
   const dir = path.resolve(raw);
   let files: Map<string, string>;
   let result: { written: string[]; skipped: string[] };
@@ -963,7 +973,7 @@ function suggestionSummary(result: SuggestionArtifact, lessons: number, width: n
     parts.push(`${counted(result.playbooks.length, "group")} of project-specific notes`);
   if (result.coverage.set_aside)
     parts.push(
-      `${counted(result.coverage.set_aside, "preference")} left out (no reusable instruction)`,
+      `${counted(result.coverage.set_aside, "preference")} left out${result.set_aside.some((item) => item.reason === OMITTED_PREFERENCE_REASON) ? "" : " (no reusable instruction)"}`,
     );
   return wrapText(`${parts.join("; ")}.`, width, { indent: "  " }).join("\n");
 }
@@ -1028,6 +1038,20 @@ async function runGenerate(
     }
     session.quality = selectedQuality;
     const shown = plans[selectedQuality];
+    let reflected = deps.reflected;
+    // The writer lock is released between commands. If the library changed,
+    // use the current plan, which revalidates each matching checkpoint.
+    if (
+      reflected &&
+      (reflected.plan.model !== shown.model ||
+        fingerprint([reflected.plan.inputs, reflected.plan.projects]) !==
+          fingerprint([shown.inputs, shown.projects]))
+    ) {
+      write(
+        "The preferences or summary model changed after reflection. Using the current library and its matching saved batches.",
+      );
+      reflected = undefined;
+    }
     if (shown.damaged)
       write(
         yellow(
@@ -1059,7 +1083,14 @@ async function runGenerate(
         choices: Object.fromEntries(
           QUALITIES.map((quality) => [
             quality,
-            planChoice(session, quality, plans[quality], description.plans[quality].notes),
+            {
+              ...planChoice(session, quality, plans[quality], description.plans[quality].notes),
+              ...(reflected &&
+                quality === selectedQuality && {
+                  batches: reflected.result.completedWindows,
+                  reused: reflected.result.completedWindows,
+                }),
+            },
           ]),
         ) as Record<Quality, SubagentsChoice>,
       },
@@ -1081,7 +1112,8 @@ async function runGenerate(
           );
       },
       run: async ({ resumeAuthor, ready }) => {
-        const plan = plans[session.quality];
+        const priorSummaries = session.quality === selectedQuality ? reflected : undefined;
+        const plan = priorSummaries?.plan ?? plans[session.quality];
         const stop = (
           stage: string,
           failure: { error: string; problems: string[]; raw: unknown },
@@ -1098,31 +1130,46 @@ async function runGenerate(
             write("The interrupted role proposal from an earlier run is kept. To finish it, run:");
             write(`  ${resumeCommand(args, session.quality, true)}`);
           }
+          if (typeof details.resume_hint === "string") write(hint(details.resume_hint));
           if (baseKey) write(dim(`Your previous suggestion is still at ${suggestionPath(home)}.`));
           return 1;
         };
         // A batch to summarize makes a call certain: check now. Otherwise the
         // first call is the one that chooses roles, checked just before it.
         if (
+          !priorSummaries &&
           plan.windows.length > plan.reusable &&
           !(await ready(["generalize", "propose", "roles"]))
         )
           return 1;
         phase = "summarize";
-        const generalized = await runGeneralizeStage({
-          home,
-          plan,
-          runner: session.run,
-          model: plan.model,
-          concurrency,
-          timeoutMs,
-          output: out,
-          now,
-          progress: startStageProgress(out, "Summarizing preferences", { verbose: args.verbose }),
-        });
+        const generalized =
+          priorSummaries?.result ??
+          (await runGeneralizeStage({
+            home,
+            plan,
+            runner: session.run,
+            model: plan.model,
+            concurrency,
+            timeoutMs,
+            output: out,
+            now,
+            progress: startStageProgress(out, "Summarizing preferences", { verbose: args.verbose }),
+          }));
         const lessons = generalized.lessonList;
         const setAside = generalized.setAside;
-        if (generalized.status !== "done" || !generalized.artifact) {
+        const summaries = generalized.artifact;
+        const partial = summaries?.incomplete;
+        const canUsePartial =
+          partial &&
+          generalized.failures.every((failure) => failure.invalidAnswer) &&
+          lessons.some((lesson) => lesson.disposition === "generalized");
+        // A narrower, incomplete proposal must not replace the last complete
+        // suggestion, or overwrite role prompts from an interrupted proposal.
+        const keepProposal =
+          canUsePartial &&
+          (hasAuthorProgress(home) || (baseKey && !readSuggestion(home)?.artifact.not_summarized));
+        if (!summaries || (generalized.status !== "done" && (!canUsePartial || keepProposal))) {
           const failure = generalized.failure ?? {
             error: generalized.errors.join(". "),
             problems: generalized.errors,
@@ -1135,8 +1182,21 @@ async function runGenerate(
             lessons,
             set_aside: setAside,
             checkpointed_windows: generalized.completedWindows,
+            batch_failures: generalized.failures,
             resume_hint: resumeCommand(args, session.quality, false),
           });
+        }
+        let pending: string[] | undefined;
+        if (partial) {
+          const covered = new Set(
+            Object.values(summaries.windows).flatMap((window) => window.input_ids),
+          );
+          pending = inputs.filter((input) => !covered.has(input.id)).map((input) => input.id);
+          write(
+            yellow(
+              `Choosing roles from ${covered.size} of ${counted(inputs.length, "preference")}. ${counted(partial.windows_failed, "batch", "batches")} still ${partial.windows_failed === 1 ? "needs" : "need"} a summary.`,
+            ),
+          );
         }
         if (!lessons.some((lesson) => lesson.disposition === "generalized")) {
           // Nothing failed: every summary so far belongs to one project or one
@@ -1171,11 +1231,17 @@ async function runGenerate(
           });
         const sources: SuggestionResultSource[] = [];
         for (const [index, key] of plan.keys.entries()) {
-          const call = generalized.artifact.windows[key]?.resolved;
+          const call = summaries.windows[key]?.resolved;
           if (call) sources.push({ stage: "generalize", unit: `window ${index + 1}`, ...call });
         }
         sources.push(...proposed.sources);
-        const parts = { ...proposed.proposal, inputs, lessons, set_aside: setAside };
+        const parts = {
+          ...proposed.proposal,
+          inputs,
+          lessons,
+          set_aside: setAside,
+          ...(pending && { not_summarized: pending }),
+        };
         const artifact: SuggestionArtifact = {
           version: SUGGESTION_VERSION,
           generated_at: now().toISOString(),
@@ -1210,7 +1276,7 @@ async function runGenerate(
         write();
         write(
           green(
-            `Suggested ${counted(result.roles.length, "role")} from ${counted(inputs.length, "preference")}.`,
+            `Suggested ${counted(result.roles.length, "role")} from ${pending ? `${inputs.length - pending.length} of ` : ""}${counted(inputs.length, "preference")}.`,
           ),
         );
         for (const role of result.roles) {
@@ -1220,6 +1286,10 @@ async function runGenerate(
         }
         write(suggestionSummary(result, lessons.length, screenWidth(out)));
         write(dim(`Saved to ${suggestionPath(home)}`));
+        if (pending) {
+          write("To retry the unfinished batches and update these roles, run:");
+          write(`  ${resumeCommand(args, session.quality, false)}`);
+        }
         return 0;
       },
     });

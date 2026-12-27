@@ -6,7 +6,10 @@ import {
   retireLiveLibrary,
 } from "./handoff.js";
 import { type BatchUpdate, LiveBatches } from "./live-batches.js";
+import { markQuickDemo, readQuickDemo } from "./quick-demo-home.js";
 import { sessionFragment } from "./session.js";
+
+export { markQuickDemo };
 
 export const LIBRARY_WORKER = "--internal-live-library";
 const AFTER_EXIT_MS = 30 * 60_000;
@@ -53,8 +56,19 @@ export function startLiveLibrary(home: string, o: { port?: number } = {}): Promi
 export async function serveLiveLibrary(home: string, port = 0): Promise<void> {
   const { startGuiServer } = await import("./server.js");
   const liveBatches = new LiveBatches();
+  // A quick demo owns a fresh directory. Its browser opens an owner-only
+  // redirect file there, which the detached server can clean after the CLI exits.
+  const cleanupRedirect = readQuickDemo(home)
+    ? (await import("../commands/gui.js")).removeStaleRedirects.bind(null, home)
+    : undefined;
   const start = (wanted: number) =>
-    startGuiServer({ home, liveBatches, port: wanted, handoff: true });
+    startGuiServer({
+      home,
+      liveBatches,
+      port: wanted,
+      handoff: true,
+      onAuthenticated: cleanupRedirect,
+    });
   // The view an earlier reflection left on this port stops first.
   if (port) await retireLiveLibrary(home, port);
   const gui = await start(port).catch((error: unknown) => {
@@ -63,9 +77,24 @@ export async function serveLiveLibrary(home: string, port = 0): Promise<void> {
   });
   recordLiveLibrary(home, { port: Number(new URL(gui.url).port), token: gui.token });
   gui.server.once("close", () => forgetLiveLibrary(home, gui.token));
+  if (cleanupRedirect) gui.server.once("close", cleanupRedirect);
   const stopLater = () => {
-    liveBatches.update({ kind: "interrupted" });
-    liveBatches.update({ kind: "finished" });
+    if (liveBatches.isRunning()) {
+      liveBatches.update({ kind: "interrupted" });
+      const demo = readQuickDemo(home);
+      if (demo) {
+        const message = demo.message ?? "The quick demo stopped. You can browse any saved results.";
+        liveBatches.update({ kind: "status", message });
+        if (!demo.message) {
+          try {
+            markQuickDemo(home, message);
+          } catch {
+            // The running view can still show the interruption if the home became read-only.
+          }
+        }
+      }
+      liveBatches.update({ kind: "finished" });
+    }
     setTimeout(() => void gui.close(), AFTER_EXIT_MS).unref();
   };
   if (!process.connected || !process.send) {

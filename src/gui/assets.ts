@@ -38,6 +38,7 @@ export const GUI_HTML = `<!doctype html>
       </details>
     </div>
   </header>
+  <p id="demo-status" role="status" hidden></p>
   <main class="workspace">
     <aside id="browser" class="sidebar" aria-label="Browse prompts">
       <div class="library-tabs" role="tablist" aria-label="Library">
@@ -175,6 +176,10 @@ input:focus-visible, select:focus-visible, button:focus-visible, article:focus-v
 #refresh.tip-toggle { border: 0; background: transparent; }
 .top-tips { align-items: center; gap: 4px; min-width: 0; }
 .refresh-status { font-size: 11px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; min-width: 0; }
+#demo-status { margin: 0; padding: 8px 16px; border-bottom: 1px solid var(--line); color: var(--ink); background: var(--soft); overflow-wrap: anywhere; }
+.demo-results article + article { margin-top: 24px; border-top: 1px solid var(--line); }
+.demo-example blockquote, .demo-results blockquote { margin: 12px 0 0; padding-left: 12px; border-left: 2px solid var(--line); white-space: pre-wrap; overflow-wrap: anywhere; }
+.demo-results blockquote + p { margin-top: 4px; overflow-wrap: anywhere; }
 .skip-link { position: absolute; left: 12px; top: -60px; z-index: 10; padding: 8px 12px; background: var(--ink); color: var(--paper); border-radius: 2px; text-decoration: none; }
 .skip-link:focus { top: 8px; outline: 2px solid var(--accent); outline-offset: 2px; }
 .export-status { flex: 1 0 100%; text-align: right; font-size: 11px; }
@@ -188,6 +193,10 @@ input:focus-visible, select:focus-visible, button:focus-visible, article:focus-v
 .command-row { display: flex; align-items: flex-start; gap: 8px; padding: 8px; border-radius: 4px; background: var(--soft); }
 .command-row code { flex: 1; min-width: 0; overflow-wrap: anywhere; font-size: 11px; padding: 5px 0; }
 .workspace { display: grid; grid-template-columns: 300px minmax(0, 1fr); flex: 1; min-height: 0; }
+.demo-workspace { grid-template-columns: minmax(0, 1fr); grid-template-rows: auto minmax(0, 1fr); }
+.demo-workspace .sidebar { border: 0; border-bottom: 1px solid var(--line); }
+.demo-workspace .library-tabs { width: min(100%, 560px); margin: 0 auto; padding: 8px 16px; }
+.demo-workspace .reader { margin: 0 auto; }
 .sidebar { background: var(--soft); border-right: 1px solid var(--line); display: flex; flex-direction: column; min-height: 0; min-width: 0; }
 .library-tabs { display: flex; gap: 4px; padding: 12px 16px 0; }
 .library-tabs button { flex: 1 1 auto; min-width: 0; padding: 8px 6px; background: transparent; border-color: transparent; font-size: 12px; }

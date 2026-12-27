@@ -10,6 +10,7 @@ export interface LiveAgreements {
 export type BatchUpdate =
   | { kind: "begin"; total: number }
   | { kind: "batch"; index: number; lessons: Omit<Lesson, "id">[] }
+  | { kind: "status"; message: string }
   | { kind: "interrupted" | "complete" }
   /** The reflection that opened this view has ended: nothing more will arrive. */
   | { kind: "finished" };
@@ -17,6 +18,7 @@ export type BatchUpdate =
 /** One worker has one parent reflection. Its private IPC stream is the only input. */
 export class LiveBatches {
   revision = 0;
+  message?: string;
   /** The reflection is still running, so the page says more is on its way. */
   private running = true;
   private total = 0;
@@ -24,6 +26,10 @@ export class LiveBatches {
   private batches = new Map<number, Omit<Lesson, "id">[]>();
 
   update(event: BatchUpdate): void {
+    if (event.kind === "status") {
+      this.message = event.message;
+      return;
+    }
     if (event.kind === "finished") {
       if (!this.running) return;
       this.running = false;

@@ -136,8 +136,12 @@ export interface SessionSource {
   readonly name: SourceName;
   /** Enumerate projects+sessions in this backend's store; missing store → []. */
   discover(opts?: { countEntries?: boolean; readProjectPaths?: boolean }): ProjectInfo[];
+  /** Optional metadata shortcut for unfiltered recent-session discovery. */
+  discoverRecent?(limit: number): ProjectInfo[];
   /** Load a database/structured session; absent means read the JSONL at session.path. */
   read?(session: SessionInfo): string[];
+  /** Read bounded, chronological record groups from a structured store for the quick demo. */
+  preview?(session: SessionInfo): { groups: string[][]; truncated: boolean };
   /** Close owned read handles after export, including when a read fails. */
   dispose?(): void;
   /** Fidelity contract: raw lines → human messages + observable drops. */
@@ -154,5 +158,7 @@ export interface SessionSource {
    */
   classify?(
     session: SessionInfo & { project: string },
+    /** Already-read records for a bounded preview. Omitted on ordinary exports. */
+    lines?: string[],
   ): "interactive" | "automation" | "kirocrew" | undefined;
 }

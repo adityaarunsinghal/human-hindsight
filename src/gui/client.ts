@@ -43,6 +43,7 @@ import type {
   GuiAgreements,
   GuiEntry,
   GuiPreference,
+  GuiRevision,
   GuiSnapshot,
   GuiSubagents,
 } from "./server.js";
@@ -216,6 +217,8 @@ let listOneTimeOpen = false;
 let listEarlierOpen = false;
 let highlights: GuiHighlights | null = null;
 let libraryLoaded = false;
+let quickDemo = false;
+let quickDemoCards: GuiSnapshot["quickDemoCards"];
 let preferencesMarkdown = "";
 let acceptedMarkdown = "";
 let projectInstructions: GuiSnapshot["projectInstructions"] = [];
@@ -437,6 +440,22 @@ function syncControls() {
   body.setAttribute("aria-label", isPreferences ? "Rendered preference" : "Rendered prompt");
   document.title = `${isSubagents ? "Suggested subagents" : isPreferences ? "Preferences" : "Prompts"} · Human Hindsight`;
   tipsController.refresh(tab);
+  // The small demo results are all visible together. The full library controls use
+  // the standard saved entries and return when those entries become available.
+  const showingDemo = demoOverviewActive();
+  byId("browse-panel").hidden = showingDemo;
+  const viewer = byId("viewer");
+  viewer.closest(".workspace")?.classList.toggle("demo-workspace", showingDemo);
+  for (const button of Object.values(tabs)) {
+    button.setAttribute("aria-controls", showingDemo ? "viewer" : "browse-panel");
+  }
+  if (showingDemo) {
+    viewer.setAttribute("role", "tabpanel");
+    viewer.setAttribute("aria-labelledby", tabs[tab].id);
+  } else {
+    viewer.removeAttribute("role");
+    viewer.removeAttribute("aria-labelledby");
+  }
 }
 function setMode(next: typeof mode) {
   mode = next;
@@ -671,7 +690,86 @@ function guideLink(nextTab: Tab, all: BrowseItem[], id: string) {
 function startHere(text: string): HTMLElement | undefined {
   return commands ? notice(text, commands.start) : undefined;
 }
+
+function demoOverviewActive(): boolean {
+  if (!quickDemo) return false;
+  if (tab === "prompts") return !promptItems.length;
+  if (tab === "subagents") return !subagents?.suggestion;
+  return !preferences.length && !agreementItems.length && !liveItems.length;
+}
+
+function demoOverview(kind: Tab): HTMLElement {
+  const cards = quickDemoCards?.[kind];
+  if (!cards?.length) return demoExample(kind);
+  const noun = { prompts: "prompt", preferences: "preference", subagents: "suggested subagent" }[
+    kind
+  ];
+  const section = textElement("section", "", "overview demo-results");
+  section.append(textElement("p", `${countLabel(cards.length, noun)} from your sessions`, "muted"));
+  cards.forEach((card, index) => {
+    const article = document.createElement("article");
+    const copyLabel = {
+      prompts: "Copy prompt",
+      preferences: "Copy preference",
+      subagents: "Copy role instructions",
+    }[kind];
+    const body = textElement("div", "", "markdown");
+    body.append(renderMarkdown(card.body));
+    article.append(
+      textElement("h2", card.title),
+      body,
+      textElement("blockquote", card.quote),
+      textElement("p", card.source, "muted"),
+      overviewCopy(copyLabel, card.body, "Copied.", `copy-demo-${kind}-${index}`),
+    );
+    section.append(article);
+  });
+  return section;
+}
+
+/** Illustrate the same fictional sessions in each empty demo tab, outside the personal library. */
+function demoExample(kind: Tab): HTMLElement {
+  const section = textElement("section", "", "overview demo-example");
+  section.append(textElement("p", "Fictional example", "muted"));
+  if (kind === "preferences") {
+    section.append(
+      textElement("h2", "Check what happens on the second import"),
+      textElement(
+        "p",
+        "For invoice imports, verify that replaying a file creates zero new invoices.",
+      ),
+      textElement(
+        "blockquote",
+        "“Run the same CSV twice. The second pass should add zero invoices.”",
+      ),
+      textElement("p", "From the fictional invoice import session", "muted"),
+    );
+  } else if (kind === "prompts") {
+    const prompt =
+      "Import an invoice CSV, then replay it under a different filename. Check that the retry adds zero invoices. For a refund, restart the worker after it sends the request and before it acknowledges the job. Verify that the retry reuses the original key and issues only one credit.";
+    section.append(
+      textElement("h2", "Check a retry before shipping"),
+      textElement("p", prompt),
+      overviewCopy("Copy example prompt", prompt, "Example prompt copied.", "copy-example-prompt"),
+    );
+  } else {
+    section.append(
+      textElement("h2", "Retry reviewer"),
+      textElement(
+        "p",
+        "Ask this specialist to review changes to imports and background jobs that can run twice.",
+      ),
+      textElement(
+        "p",
+        "Follow one invoice or refund through a second attempt. Check the stored identifier and final count. Record any restart scenario that still needs a test.",
+      ),
+    );
+  }
+  return section;
+}
+
 function promptsOverview() {
+  if (demoOverviewActive()) return demoOverview("prompts");
   const first = highlights?.prompts.find((rank) => promptItems.some((item) => item.id === rank.id));
   let action: HTMLElement | undefined;
   if (first) {
@@ -948,6 +1046,7 @@ function reflectionOverview(reflection: Reflection, showCatalogue: boolean): HTM
 }
 function preferencesOverview() {
   if (reflectionItem?.reflection) return reflectionOverview(reflectionItem.reflection, true);
+  if (demoOverviewActive()) return demoOverview("preferences");
   const live = liveSummary();
   return overview({
     label: "Preferences guide",
@@ -1021,7 +1120,8 @@ function renderSubagentsDetail(item: BrowseItem | undefined) {
   title.textContent = "Suggested subagents";
   if (!subagents || !artifact) {
     // A failed or unreadable read already says what to do in its banner.
-    if (!subagents && !subagentsFailed)
+    if (demoOverviewActive()) view.replaceChildren(demoOverview("subagents"));
+    else if (!subagents && !subagentsFailed)
       view.replaceChildren(textElement("p", "Loading suggested subagents…", "muted"));
     else if (subagents && !subagents.error)
       view.replaceChildren(
@@ -1606,6 +1706,16 @@ function render(historyMode: "push" | "replace" = "replace", selectMatch = false
 let loadGeneration = 0;
 let foregroundLoads = 0;
 let lastRevision: string | undefined;
+async function readRevision(): Promise<string> {
+  const data = await readJson<GuiRevision>("/api/library/revision");
+  quickDemo = Boolean(data.quickDemo);
+  const status = byId("demo-status");
+  const message = data.quickDemo?.message ?? "";
+  // A status change needn't redraw the reader, move focus, or interrupt a draft.
+  if (status.textContent !== message) status.textContent = message;
+  status.hidden = !message;
+  return data.revision;
+}
 function canUpdateInBackground() {
   const focus = document.activeElement;
   // Dynamic links and disclosures are rebuilt by render. Let keyboard users finish
@@ -1616,6 +1726,7 @@ function canUpdateInBackground() {
     !foregroundLoads &&
     (!focus || focus === document.body || !!focus.id) &&
     !document.querySelector(".entry-details[open], .domain-context-more[open]") &&
+    !(CSS.supports("selector(select:open)") && document.querySelector("select:open")) &&
     !window.getSelection()?.toString() &&
     focus !== source
   );
@@ -1628,12 +1739,10 @@ async function load(snapshot?: GuiSnapshot, background = false): Promise<boolean
     if (!libraryLoaded) {
       // Take the baseline before the snapshot, so a write during the read is
       // still detected on the next poll. Older servers can still load the page.
-      lastRevision = (
-        await readJson<{ revision: string }>("/api/library/revision").catch(() => null)
-      )?.revision;
+      lastRevision = await readRevision().catch(() => undefined);
     }
     const chooseDefault = !libraryLoaded && !location.hash;
-    const readRoles = tab === "subagents";
+    const readRoles = quickDemo || tab === "subagents";
     const [data, ranked, savedAgreements, roles] = await Promise.all([
       snapshot ?? readJson<GuiSnapshot>("/api/library"),
       readJson<GuiHighlights>("/api/highlights").catch(() => null),
@@ -1656,6 +1765,7 @@ async function load(snapshot?: GuiSnapshot, background = false): Promise<boolean
       reviewStatus: byId("review-status").textContent,
     };
     byId("notice").hidden = true;
+    quickDemoCards = data.quickDemoCards;
     subagentsGeneration++;
     subagentsRequest = undefined;
     subagents = roles;
@@ -2193,6 +2303,7 @@ window.addEventListener("hashchange", followLocation);
 document.addEventListener("keydown", (event) => {
   if (
     event.key === "/" &&
+    !demoOverviewActive() &&
     !event.metaKey &&
     !event.ctrlKey &&
     !event.altKey &&
@@ -2228,10 +2339,10 @@ void load();
 // the prior revision in place so the next tick retries the same change.
 let checkingRevision = false;
 async function checkRevision() {
-  if (checkingRevision || !sessionToken || !libraryLoaded || !canUpdateInBackground()) return;
+  if (checkingRevision || !sessionToken || !libraryLoaded || document.hidden) return;
   checkingRevision = true;
   try {
-    const { revision } = await readJson<{ revision: string }>("/api/library/revision");
+    const revision = await readRevision();
     if (
       typeof revision === "string" &&
       revision !== lastRevision &&
